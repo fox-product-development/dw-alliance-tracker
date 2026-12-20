@@ -109,13 +109,6 @@ export async function GET(request) {
   // never counted twice.
   const total = weekly ? weekly.value : dailyTotal;
 
-  days.push({
-    label: "Week",
-    date: sundayIso,
-    value: weekly ? weekly.value : null,
-    holiday: weekly ? weekly.holiday : false,
-  });
-
   return Response.json({
     player: found[0].name,
     week: {
