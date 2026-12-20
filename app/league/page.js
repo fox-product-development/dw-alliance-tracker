@@ -28,6 +28,11 @@ export default async function LeaguePage({ searchParams }) {
   const { start, end } = weekBounds(inProgress ? 0 : weeksBack);
   const days = weekDays(start);
 
+  // Weekly VS is logged on the Sunday after the Monday–Saturday week.
+  const sunday = new Date(start);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  const sundayIso = iso(sunday);
+
   let records = [];
   let rows = [];
   let earliest = null;
@@ -44,7 +49,7 @@ export default async function LeaguePage({ searchParams }) {
        JOIN players p ON p.id = s.player_id
        WHERE s.measure = 'vs'
          AND e.event_date >= $1 AND e.event_date <= $2`,
-      [iso(start), iso(end)],
+      [iso(start), sundayIso],
     );
 
     const first = await query(
@@ -63,41 +68,58 @@ export default async function LeaguePage({ searchParams }) {
   const alliance = records.find((r) => r.key === "alliance_week");
   const topPlayers = records.filter((r) => r.key === "player_week");
 
-  // Daily totals across every player, and per-player totals for the list.
+  // Daily totals across every player, and per-player figures for the list.
+  // Sunday rows are the weekly entry, kept apart from the daily ones.
   const dailyTotals = new Map(days.map((d) => [d, 0]));
   const byPlayer = new Map();
   const eventDates = new Set();
 
   for (const row of rows) {
     const value = Number(row.value);
+
+    if (!byPlayer.has(row.name)) {
+      byPlayer.set(row.name, {
+        daily: 0,
+        days: 0,
+        weekly: null,
+        holiday: false,
+      });
+    }
+
+    const entry = byPlayer.get(row.name);
+    if (row.reason === "holiday") entry.holiday = true;
+
+    if (row.event_date === sundayIso) {
+      entry.weekly = value;
+      continue;
+    }
+
     eventDates.add(row.event_date);
 
     if (dailyTotals.has(row.event_date)) {
       dailyTotals.set(row.event_date, dailyTotals.get(row.event_date) + value);
     }
 
-    if (!byPlayer.has(row.name)) {
-      byPlayer.set(row.name, { total: 0, days: 0, holiday: false });
-    }
-
-    const entry = byPlayer.get(row.name);
-    entry.total += value;
+    entry.daily += value;
     entry.days += 1;
-    if (row.reason === "holiday") entry.holiday = true;
   }
 
-  const weekTotal = Array.from(dailyTotals.values()).reduce((a, b) => a + b, 0);
-  const playerCount = byPlayer.size;
-  const average = playerCount > 0 ? weekTotal / playerCount : 0;
+  // A Sunday entry is the player's week figure. Without one, their daily
+  // scores add up to it.
+  const players = Array.from(byPlayer.entries()).map(([name, e]) => ({
+    name,
+    total: e.weekly !== null ? e.weekly : e.daily,
+    partial: e.weekly === null && e.days < eventDates.size,
+    holiday: e.holiday,
+  }));
 
-  const missing = Array.from(byPlayer.entries())
-    .filter(([, e]) => e.total < TARGET)
-    .map(([name, e]) => ({
-      name,
-      total: e.total,
-      partial: e.days < eventDates.size,
-      holiday: e.holiday,
-    }))
+  const weekTotal = players.reduce((sum, p) => sum + p.total, 0);
+  const playerCount = players.length;
+  const average = playerCount > 0 ? weekTotal / playerCount : 0;
+  const hasDaily = eventDates.size > 0;
+
+  const missing = players
+    .filter((p) => p.total < TARGET)
     .sort((a, b) => a.total - b.total);
 
   // The left arrow stops once there is no earlier VS data.
@@ -238,30 +260,34 @@ export default async function LeaguePage({ searchParams }) {
             </div>
           </div>
 
-          <div className="section-label">Daily totals</div>
+          {hasDaily && (
+            <>
+              <div className="section-label">Daily totals</div>
 
-          <div className="panel scroll-x" style={{ marginBottom: "24px" }}>
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Day</th>
-                  <th className="num">Alliance total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {days.map((d, i) => (
-                  <tr key={d}>
-                    <td>{DAY_LABELS[i]}</td>
-                    <td className="num">
-                      {eventDates.has(d)
-                        ? `${dailyTotals.get(d).toFixed(1)}m`
-                        : "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              <div className="panel scroll-x" style={{ marginBottom: "24px" }}>
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Day</th>
+                      <th className="num">Alliance total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {days.map((d, i) => (
+                      <tr key={d}>
+                        <td>{DAY_LABELS[i]}</td>
+                        <td className="num">
+                          {eventDates.has(d)
+                            ? `${dailyTotals.get(d).toFixed(1)}m`
+                            : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
 
           <div className="section-label">
             Players missing the {TARGET}m weekly target · {missing.length}
