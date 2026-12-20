@@ -96,7 +96,25 @@ export async function GET(request) {
     };
   });
 
-  const total = days.reduce((sum, d) => sum + (d.value || 0), 0);
+  // Weekly VS is logged on the Sunday after the Monday–Saturday week.
+  const sunday = new Date(start);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  const sundayIso = iso(sunday);
+  const weekly = vsByDate.get(sundayIso);
+
+  const dailyTotal = days.reduce((sum, d) => sum + (d.value || 0), 0);
+
+  // A Sunday entry is the week's figure. Without one, the daily scores
+  // add up to it. Using one or the other means a week with both is
+  // never counted twice.
+  const total = weekly ? weekly.value : dailyTotal;
+
+  days.push({
+    label: "Week",
+    date: sundayIso,
+    value: weekly ? weekly.value : null,
+    holiday: weekly ? weekly.holiday : false,
+  });
 
   return Response.json({
     player: found[0].name,
