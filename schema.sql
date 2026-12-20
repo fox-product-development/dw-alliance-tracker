@@ -10,9 +10,9 @@ CREATE INDEX IF NOT EXISTS idx_players_status ON players (status);
 
 CREATE TABLE IF NOT EXISTS events (
   id          SERIAL PRIMARY KEY,
-  event_type  TEXT NOT NULL CHECK (event_type IN
-                ('vs','poll','frankie','zombies','contribution','war','black_gold','kill_event')),
-  event_date  DATE NOT NULL,
+    event_type  TEXT NOT NULL CHECK (event_type IN
+                ('vs','poll','frankie','zombies','contribution','war','black_gold','kill_event','car_cp')),
+                event_date  DATE NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (event_type, event_date)
 );
@@ -46,21 +46,11 @@ INSERT INTO settings (key, value) VALUES
   ('weight_war',          0),
   ('weight_black_gold',   0),
   ('weight_kill_event',   0),
-  ('weight_car_cp',       0.12),
   ('weight_contribution', 0.04),
   ('vs_floor',            2),
   ('vs_cap',              10),
   ('vs_curve_exponent',   1.5),
   ('contribution_cap',    100)
-ON CONFLICT (key) DO NOTHING;
-
-INSERT INTO settings (key, value, text_value) VALUES
-  ('car_range_1', 0, '1G+'),
-  ('car_range_2', 0, '800m-1G'),
-  ('car_range_3', 0, '500-600'),
-  ('car_range_4', 0, '400-500'),
-  ('car_range_5', 0, '200-400'),
-  ('car_range_6', 0, '<200')
 ON CONFLICT (key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS records (

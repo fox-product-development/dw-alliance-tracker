@@ -11,7 +11,6 @@ const LABELS = {
   weight_war: "War",
   weight_black_gold: "Black Gold Battlefield",
   weight_kill_event: "Kill Event shields",
-  weight_car_cp: "Car CP",
   weight_contribution: "Contribution",
   vs_floor: "VS floor",
   vs_cap: "VS cap",
@@ -36,7 +35,6 @@ const WEIGHT_ORDER = [
   "weight_war",
   "weight_black_gold",
   "weight_kill_event",
-  "weight_car_cp",
   "weight_contribution",
 ];
 
@@ -45,15 +43,6 @@ const PARAM_ORDER = [
   "vs_cap",
   "vs_curve_exponent",
   "contribution_cap",
-];
-
-const CAR_ORDER = [
-  "car_range_1",
-  "car_range_2",
-  "car_range_3",
-  "car_range_4",
-  "car_range_5",
-  "car_range_6",
 ];
 
 function NumberSection({ title, keys, values, showNotes }) {
@@ -100,11 +89,9 @@ export default async function SettingsPage() {
   const rows = await query("SELECT key, value, text_value FROM settings");
 
   const values = {};
-  const texts = {};
 
   for (const r of rows) {
     values[r.key] = Number(r.value);
-    texts[r.key] = r.text_value;
   }
 
   const weightTotal = WEIGHT_ORDER.reduce(
@@ -128,31 +115,6 @@ export default async function SettingsPage() {
           values={values}
           showNotes
         />
-
-        <div className="section-label" style={{ marginTop: "26px" }}>
-          Car CP ranges
-        </div>
-        <div className="panel">
-          <table className="data">
-            <tbody>
-              {CAR_ORDER.map((k, i) => (
-                <tr key={k}>
-                  <td style={{ width: "70px" }} className="dim">
-                    {i + 1}
-                  </td>
-                  <td>
-                    <input
-                      name={k}
-                      type="text"
-                      defaultValue={texts[k] || ""}
-                      style={{ width: "100%", maxWidth: "260px" }}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
 
         <p style={{ marginTop: "24px" }}>
           <button type="submit">Save settings</button>

@@ -6,7 +6,8 @@ import CsvImport from "./CsvImport";
 
 const TYPES = {
   vs: { label: "VS", control: "number" },
-  poll: { label: "Poll", control: "number" },
+  poll: { label: "Poll", control: "tick" },
+  car_cp: { label: "Car CP", control: "number" },
   frankie: { label: "Frankie", control: "tick" },
   zombies: { label: "Zombies", control: "tick" },
   war: { label: "War Event", control: "tick" },
@@ -17,7 +18,9 @@ const TYPES = {
 
 const HINTS = {
   vs: "Enter the daily VS score in millions — 6.9M is 6.9, 800K is 0.8. Tick holiday to note why a score is low",
-  poll: "Enter the car CP rank 1 to 6. Enter 0 if they did not respond",
+  poll: "Tick everyone who responded. Unticked counts as no response",
+  car_cp:
+    "Enter car CP as shown in game — 400 for 400m, 1.2 for 1.2G. Leave blank if not known; blanks are not logged",
   frankie: "Tick everyone who attended. Unticked counts as absent",
   zombies: "Tick everyone who attended. Unticked counts as absent",
   war: "Tick everyone who attended. Unticked counts as absent",
@@ -68,6 +71,26 @@ export default function LogForm({ players }) {
 
     if (control === "inverse") {
       summary = `${entered} marked as unshielded. Earlier ticks are kept.`;
+    } else if (eventType === "poll") {
+      summary = `${entered} marked as responded, ${remainder} marked as no response.`;
+    } else if (eventType === "car_cp") {
+      // Mirrors the save rules: zero, negative or unreadable is skipped.
+      const rejected = players.filter((p) => {
+        const raw = formData.get(`p_${p.id}`);
+        if (raw === null || String(raw).trim() === "") return false;
+        const n = Number(String(raw).trim());
+        return !Number.isFinite(n) || n <= 0;
+      });
+
+      summary = `${entered - rejected.length} values entered, ${remainder} left blank and not logged`;
+
+      if (rejected.length > 0) {
+        summary += `, ${rejected.length} rejected (zero or negative): ${rejected
+          .map((p) => p.name)
+          .join(", ")}`;
+      }
+
+      summary += ".";
     } else if (control === "tick") {
       summary = `${entered} marked as attended, ${remainder} marked as absent.`;
     } else if (control === "radio") {
@@ -193,11 +216,15 @@ export default function LogForm({ players }) {
                 ))
               ) : (
                 <th className="num" style={{ width: "150px" }}>
-                  {control === "tick"
-                    ? "Attended"
-                    : control === "inverse"
-                      ? "Unshielded"
-                      : "Value"}
+                  {eventType === "poll"
+                    ? "Responded?"
+                    : eventType === "car_cp"
+                      ? "Car CP"
+                      : control === "tick"
+                        ? "Attended"
+                        : control === "inverse"
+                          ? "Unshielded"
+                          : "Value"}
                 </th>
               )}
               {eventType === "vs" && (

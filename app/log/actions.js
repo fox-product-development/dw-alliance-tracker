@@ -13,12 +13,7 @@ const BGB_OPTIONS = {
 
 function buildRows(eventType, value, reason) {
   if (eventType === "poll") {
-    if (value === 0)
-      return [{ measure: "poll_response", value: 0, reason: null }];
-    return [
-      { measure: "poll_response", value: 1, reason: null },
-      { measure: "car_cp", value: value, reason: null },
-    ];
+    return [{ measure: "poll_response", value: value, reason: null }];
   }
 
   return [{ measure: eventType, value: value, reason: reason || null }];
@@ -82,6 +77,42 @@ export async function logEvent(formData) {
       unshielded: counts[0].unshielded,
       total: counts[0].total,
     };
+  }
+
+  // Car CP is a property of the player, not attendance: a blank box writes
+  // no row, and zero or negative is rejected. Values under 100 are G
+  // figures (1.2 is 1.2G) and are stored in millions (1200).
+  if (eventType === "car_cp") {
+    let inserted = 0;
+    let updated = 0;
+
+    for (const player of players) {
+      const raw = formData.get(`p_${player.id}`);
+      if (raw === null || String(raw).trim() === "") continue;
+
+      const entered = Number(String(raw).trim());
+      if (!Number.isFinite(entered) || entered <= 0) continue;
+
+      const value = entered < 100 ? Math.round(entered * 1000) : entered;
+
+      const result = await query(
+        `INSERT INTO scores (player_id, event_id, measure, value)
+         VALUES ($1, $2, 'car_cp', $3)
+         ON CONFLICT (player_id, event_id, measure)
+         DO UPDATE SET value = EXCLUDED.value
+         RETURNING (xmax = 0) AS was_insert`,
+        [player.id, eventId, value],
+      );
+
+      if (result[0].was_insert) inserted += 1;
+      else updated += 1;
+    }
+
+    revalidatePath("/log");
+    revalidatePath("/rankings");
+    revalidatePath("/");
+
+    return { inserted, updated };
   }
 
   // Saving never removes what is already there. A player with no row gets

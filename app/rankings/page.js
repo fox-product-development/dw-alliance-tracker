@@ -7,15 +7,6 @@ export const dynamic = "force-dynamic";
 
 const PRESETS = [28, 56, 84];
 
-const CAR_ORDER = [
-  "car_range_1",
-  "car_range_2",
-  "car_range_3",
-  "car_range_4",
-  "car_range_5",
-  "car_range_6",
-];
-
 function convertVs(avg, settings) {
   const floor = settings.vs_floor;
   const cap = settings.vs_cap;
@@ -28,10 +19,6 @@ function convertVs(avg, settings) {
 }
 
 function convert(measure, entry, settings) {
-  if (measure === "car_cp") {
-    return Math.max(0, 1 - (entry.latest - 1) * 0.16);
-  }
-
   const avg = entry.avg;
 
   if (measure === "vs") return convertVs(avg, settings);
@@ -56,7 +43,6 @@ const WEIGHT_KEYS = {
   war: "weight_war",
   black_gold: "weight_black_gold",
   kill_event: "weight_kill_event",
-  car_cp: "weight_car_cp",
   contribution: "weight_contribution",
 };
 
@@ -72,10 +58,8 @@ export default async function RankingsPage({ searchParams }) {
     "SELECT key, value, text_value FROM settings",
   );
   const settings = {};
-  const texts = {};
   for (const r of settingRows) {
     settings[r.key] = Number(r.value);
-    texts[r.key] = r.text_value;
   }
 
   const players = await query(
@@ -90,6 +74,19 @@ export default async function RankingsPage({ searchParams }) {
     [iso(start), iso(end)],
   );
 
+  // Car CP is a property of the player rather than activity in the
+  // period, so it is the last known entry from any date, not the window.
+  const carRows = await query(
+    `SELECT DISTINCT ON (s.player_id) s.player_id, s.value
+     FROM scores s
+     JOIN events e ON e.id = s.event_id
+     WHERE s.measure = 'car_cp'
+     ORDER BY s.player_id, e.event_date DESC, e.id DESC`,
+  );
+
+  const latestCar = new Map();
+  for (const r of carRows) latestCar.set(r.player_id, Number(r.value));
+
   const byPlayer = new Map();
   for (const r of rows) {
     if (!byPlayer.has(r.player_id)) byPlayer.set(r.player_id, {});
@@ -99,19 +96,15 @@ export default async function RankingsPage({ searchParams }) {
   }
 
   const ranked = players.map((p) => {
-    const measures = byPlayer.get(p.id);
-
-    if (!measures || Object.keys(measures).length === 0) {
-      return { ...p, score: null, detail: {} };
-    }
+    const measures = byPlayer.get(p.id) || {};
+    const car = latestCar.has(p.id) ? latestCar.get(p.id) : null;
 
     let weighted = 0;
     let activeWeight = 0;
     const detail = {};
 
     for (const [measure, values] of Object.entries(measures)) {
-      const weight = settings[WEIGHT_KEYS[measure]];
-      if (!weight) continue;
+      if (measure === "car_cp") continue;
 
       const sum = values.reduce((a, b) => a + b, 0);
       const entry = {
@@ -121,14 +114,20 @@ export default async function RankingsPage({ searchParams }) {
         sum,
       };
 
+      // Every measure is shown. Only weighted measures count to the score.
+      detail[measure] = entry;
+
+      const weight = settings[WEIGHT_KEYS[measure]];
+      if (!weight) continue;
+
       weighted += convert(measure, entry, settings) * weight;
       activeWeight += weight;
-
-      detail[measure] = entry;
     }
 
     const score = activeWeight > 0 ? (weighted / activeWeight) * 10 : null;
-    return { ...p, score, detail };
+    const hasData = Object.keys(detail).length > 0 || car !== null;
+
+    return { ...p, score, detail, car, hasData };
   });
 
   ranked.sort((a, b) => {
@@ -195,40 +194,6 @@ export default async function RankingsPage({ searchParams }) {
             </Link>
           ))}
         </div>
-
-        <div
-          style={{
-            border: "1px solid var(--border)",
-            borderRadius: "5px",
-            padding: "10px 14px",
-            background: "rgba(0,0,0,0.2)",
-          }}
-        >
-          <div
-            className="mono"
-            style={{ marginBottom: "6px", letterSpacing: "2px" }}
-          >
-            Car CP ranges
-          </div>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(3, auto)",
-              gap: "3px 14px",
-            }}
-          >
-            {CAR_ORDER.map((k, i) => (
-              <span
-                key={k}
-                className="mono"
-                style={{ letterSpacing: "1px", textTransform: "none" }}
-              >
-                <span style={{ color: "var(--accent)" }}>{i + 1}</span>{" "}
-                {texts[k] || "—"}
-              </span>
-            ))}
-          </div>
-        </div>
       </div>
 
       <div className="panel scroll-x lock-header">
@@ -261,7 +226,7 @@ export default async function RankingsPage({ searchParams }) {
                   <PlayerName playerId={p.id} name={p.name} />
                 </td>
 
-                {p.score === null ? (
+                {!p.hasData ? (
                   <td
                     colSpan={9}
                     className="mono"
@@ -280,20 +245,22 @@ export default async function RankingsPage({ searchParams }) {
                     <td className="num">{rate(p.detail.war)}</td>
                     <td className="num">{halves(p.detail.black_gold)}</td>
                     <td className="num">{rate(p.detail.kill_event)}</td>
-                    <td className="num">
-                      {p.detail.car_cp ? p.detail.car_cp.latest : "—"}
-                    </td>
-                    <td
-                      className="num"
-                      style={{
-                        fontWeight: 700,
-                        fontSize: "16px",
-                        color: bandColour(p.score),
-                        textShadow: `0 0 10px ${bandColour(p.score)}55`,
-                      }}
-                    >
-                      {p.score.toFixed(1)}
-                    </td>
+                    <td className="num">{p.car === null ? "—" : p.car}</td>
+                    {p.score === null ? (
+                      <td className="num dim">—</td>
+                    ) : (
+                      <td
+                        className="num"
+                        style={{
+                          fontWeight: 700,
+                          fontSize: "16px",
+                          color: bandColour(p.score),
+                          textShadow: `0 0 10px ${bandColour(p.score)}55`,
+                        }}
+                      >
+                        {p.score.toFixed(1)}
+                      </td>
+                    )}
                   </>
                 )}
               </tr>
