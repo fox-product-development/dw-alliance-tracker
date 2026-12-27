@@ -10,6 +10,23 @@ const TYPE_LABELS = {
   war: "War Event",
 };
 
+// Car CP bands, in millions. A value belongs to the last band whose
+// starting value it meets, so a figure on a boundary goes in the band above.
+const CAR_BANDS = [
+  { min: 0, label: "<500m" },
+  { min: 500, label: "500m" },
+  { min: 750, label: "750m" },
+  { min: 1000, label: "1g" },
+  { min: 1250, label: "1.25g" },
+  { min: 1500, label: "1.5g" },
+  { min: 1750, label: "1.75g" },
+  { min: 2000, label: "2g" },
+  { min: 2250, label: "2.25g" },
+  { min: 2500, label: "2.5g" },
+  { min: 2750, label: "2.75g" },
+  { min: 3000, label: "3g+" },
+];
+
 function formatDate(d) {
   if (!d) return "—";
   return new Date(d).toLocaleDateString("en-GB", {
@@ -99,7 +116,7 @@ export default async function Home() {
   let vsTrend = [];
   let bgb = null;
   let bgbTrend = [];
-  let carCp = null;
+  let carBands = null;
   let error = null;
 
   try {
@@ -250,49 +267,33 @@ export default async function Home() {
       value: r.attended,
     }));
 
-    const latestPoll = await query(
-      `SELECT id, event_date
-       FROM events
-       WHERE event_type = 'poll'
-       ORDER BY event_date DESC, id DESC
-       LIMIT 1`,
+    // Each active player's latest Car CP entry, from any date.
+    const carRows = await query(
+      `SELECT DISTINCT ON (s.player_id) s.value
+       FROM scores s
+       JOIN events e ON e.id = s.event_id
+       JOIN players p ON p.id = s.player_id AND p.status = 'active'
+       WHERE s.measure = 'car_cp'
+       ORDER BY s.player_id, e.event_date DESC, e.id DESC`,
       [],
     );
 
-    if (latestPoll.length > 0) {
-      const carRows = await query(
-        `SELECT s.value, COUNT(*)::int AS count
-         FROM scores s
-         JOIN players p ON p.id = s.player_id AND p.status = 'active'
-         WHERE s.measure = 'car_cp' AND s.event_id = $1
-         GROUP BY s.value`,
-        [latestPoll[0].id],
-      );
+    if (carRows.length > 0) {
+      const bandCounts = CAR_BANDS.map(() => 0);
 
-      const rangeRows = await query(
-        `SELECT key, text_value FROM settings WHERE key LIKE 'car_range_%'`,
-        [],
-      );
-
-      const rangeLabels = {};
-      for (const r of rangeRows) rangeLabels[r.key] = r.text_value;
-
-      const carCounts = {};
-      let responded = 0;
       for (const r of carRows) {
-        carCounts[Number(r.value)] = r.count;
-        responded += r.count;
+        const value = Number(r.value);
+        let index = 0;
+        for (let i = 0; i < CAR_BANDS.length; i++) {
+          if (value >= CAR_BANDS[i].min) index = i;
+        }
+        bandCounts[index] += 1;
       }
 
-      carCp = {
-        date: latestPoll[0].event_date,
-        ranges: [1, 2, 3, 4, 5, 6].map((n) => ({
-          rank: n,
-          label: rangeLabels[`car_range_${n}`] || `Rank ${n}`,
-          count: carCounts[n] || 0,
-        })),
-        noResponse: playerCount - responded,
-      };
+      carBands = CAR_BANDS.map((b, i) => ({
+        label: b.label,
+        count: bandCounts[i],
+      }));
     }
   } catch (err) {
     error = err.message;
@@ -356,6 +357,7 @@ export default async function Home() {
     buildCard("frankie", "Frankie attendance", "#ff7060", "attendance"),
     buildCard("zombies", "Zombies attendance", "#80ff90", "attendance"),
     buildCard("contribution", "Contribution", "#c080ff", "value"),
+    buildCard("poll_response", "Poll response", "#5ad1e6", "attendance"),
   ];
 
   return (
@@ -516,14 +518,14 @@ export default async function Home() {
         <BgbCard data={bgb} playerCount={playerCount} trend={bgbTrend} />
       </div>
 
-      <div className="stat-row three">
+      <div className="stat-row two">
         {bottomRow.map((c) => (
           <StatCard key={c.label} {...c} />
         ))}
       </div>
 
       <div style={{ marginTop: "12px" }}>
-        <CarCpCard data={carCp} playerCount={playerCount} />
+        <CarCpCard bands={carBands} playerCount={playerCount} />
       </div>
 
       <p style={{ marginTop: "24px", textAlign: "center" }}>
@@ -716,38 +718,36 @@ function BgbCard({ data, playerCount, trend }) {
   );
 }
 
-function CarCpChart({ ranges, colour }) {
-  if (!ranges || ranges.length === 0) return null;
-
-  const max = Math.max(...ranges.map((r) => r.count), 1);
+function CarCpChart({ bands, colour }) {
+  const max = Math.max(...bands.map((b) => b.count), 1);
 
   return (
-    <div style={{ marginTop: "14px" }}>
+    <div style={{ marginTop: "4px" }}>
       <div
         className="mono"
         style={{ letterSpacing: "1px", marginBottom: "6px" }}
       >
-        players per range, latest poll
+        players per car CP band
       </div>
       <div
         role="img"
-        aria-label="Car CP players per range from the latest poll"
+        aria-label="Number of players in each car CP band"
         style={{
           display: "flex",
           alignItems: "flex-end",
           gap: "2px",
-          height: "94px",
+          height: "110px",
           paddingTop: "14px",
           boxSizing: "border-box",
           borderBottom: "1px solid var(--border)",
         }}
       >
-        {ranges.map((r) => {
-          const pct = (r.count / max) * 100;
+        {bands.map((b) => {
+          const pct = (b.count / max) * 100;
 
           return (
             <div
-              key={r.rank}
+              key={b.label}
               style={{
                 flex: 1,
                 height: "100%",
@@ -769,7 +769,7 @@ function CarCpChart({ ranges, colour }) {
                   color: colour,
                 }}
               >
-                {r.count}
+                {b.count}
               </div>
               <div
                 style={{
@@ -790,12 +790,13 @@ function CarCpChart({ ranges, colour }) {
           display: "flex",
           gap: "2px",
           marginTop: "4px",
-          letterSpacing: "1px",
+          letterSpacing: 0,
+          fontSize: "9px",
         }}
       >
-        {ranges.map((r) => (
-          <span key={r.rank} style={{ flex: 1, textAlign: "center" }}>
-            {r.label}
+        {bands.map((b) => (
+          <span key={b.label} style={{ flex: 1, textAlign: "center" }}>
+            {b.label}
           </span>
         ))}
       </div>
@@ -803,7 +804,7 @@ function CarCpChart({ ranges, colour }) {
   );
 }
 
-function CarCpCard({ data, playerCount }) {
+function CarCpCard({ bands, playerCount }) {
   const colour = "#5ad1e6";
 
   return (
@@ -821,31 +822,19 @@ function CarCpCard({ data, playerCount }) {
       />
       <div style={statLabel}>Car CP</div>
 
-      {!data ? (
+      {!bands ? (
         <>
           <div style={{ ...statValue, color: "var(--text-dim)" }}>—</div>
           <div
             className="mono"
             style={{ marginTop: "4px", letterSpacing: "1px" }}
           >
-            no polls logged yet
+            no Car CP logged yet
           </div>
         </>
       ) : (
         <>
-          <div style={{ marginTop: "4px" }}>
-            <div style={{ ...statValue, color: "var(--text-dim)" }}>
-              {data.noResponse}
-            </div>
-            <div
-              className="mono"
-              style={{ marginTop: "2px", letterSpacing: "1px" }}
-            >
-              no response
-            </div>
-          </div>
-
-          <CarCpChart ranges={data.ranges} colour={colour} />
+          <CarCpChart bands={bands} colour={colour} />
 
           <div
             style={{
@@ -855,7 +844,7 @@ function CarCpCard({ data, playerCount }) {
             }}
           >
             <span className="mono" style={{ letterSpacing: "1px" }}>
-              last poll {formatShort(data.date)} · {playerCount} on roster
+              latest entry per player · {playerCount} on roster
             </span>
           </div>
         </>
